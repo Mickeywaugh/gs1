@@ -1,43 +1,49 @@
-# GS1 EPC 编码解码库
+# GS1 EPC Encoder / Decoder Library
+
+English | [简体中文](README_CN.md)
 
 [![PHP Version](https://img.shields.io/badge/php-%5E8.1-blue.svg)](https://php.net)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Composer](https://img.shields.io/badge/composer-mickeywaugh%2Fgs1-orange.svg)](https://packagist.org/packages/mickeywaugh/gs1)
 
-## 📖 简介
+## 📖 Introduction
 
-这是一个基于 PHP 8.1+ 开发的 GS1 EPC（电子产品代码）编码解码库，完全遵循 **GS1 EPC Tag Data Standard Release 1.13** 规范。
+A GS1 EPC (Electronic Product Code) encoding and decoding library for PHP 8.1+, aligned with **GS1 General Specifications Release 26.0 (R26.0)** and the **GS1 EPC Tag Data Standard** (with legacy TDS 1.13 tag layouts retained for backward compatibility).
 
-### ✨ 特性
+### ✨ Features
 
-- ✅ 支持多种 EPC 编码方案（SGTIN、GDTI 等）
-- ✅ 完整的编码和解码功能
-- ✅ 支持多种标签大小（96位、113位、198位等）
-- ✅ 生成标准 URI 格式（Pure Identity URI、Tag URI、Raw URI）
-- ✅ 二进制和十六进制输出
-- ✅ 完善的错误处理机制
-- ✅ 详细的 PHPDoc 文档
-- ✅ PSR-4 自动加载
-- ✅ MIT 开源许可
+- ✅ Multiple EPC schemes (SGTIN, GDTI, SSCC, SGLN, GRAI, GIAI)
+- ✅ Complete encoding and decoding with GS1 Mod-10 check digit calculation and validation
+- ✅ Multiple tag sizes (96, 113, 170, 174, 195, 198, 202 bits, etc.)
+- ✅ Standard URI formats (Pure Identity URI, Tag URI, Raw URI)
+- ✅ Binary and hexadecimal output
+- ✅ Robust error handling (`encode()` / `decode()` return the instance; check with `hasError()`)
+- ✅ Static shortcuts and instance reuse optimized for batch processing in loops
+- ✅ Data-driven template-method architecture with a company-prefix index and static JSON spec caching
+- ✅ Detailed PHPDoc and a PHPUnit test suite
+- ✅ PSR-4 autoloading
+- ✅ MIT licensed
 
-### 🎯 支持的编码方案
+### 🎯 Supported Schemes
 
-| 方案 | 描述 | 标签大小 |
-|------|------|----------|
-| **SGTIN** | Serialized Global Trade Item Number（带序列号的全球贸易项目代码） | 96, 198 bits |
-| **GDTI** | Global Document Type Identifier（全球文档类型标识符） | 96, 113 bits |
+| Scheme | Description | Tag Sizes |
+|--------|-------------|-----------|
+| **SGTIN** | Serialized Global Trade Item Number | 96, 198 bits |
+| **GDTI** | Global Document Type Identifier | 96, 174 bits (113 legacy) |
+| **SSCC** | Serial Shipping Container Code | 96 bits |
+| **SGLN** | Serialised Global Location Number | 96, 195 bits |
+| **GRAI** | Global Returnable Asset Identifier | 96, 170 bits |
+| **GIAI** | Global Individual Asset Identifier | 96, 202 bits |
 
-> 更多方案（SSCC、SGLN、GRAI、GIAI 等）正在开发中...
+## 📦 Installation
 
-## 📦 安装
-
-使用 Composer 安装：
+Install via Composer:
 
 ```bash
 composer require mickeywaugh/gs1
 ```
 
-或在 `composer.json` 中添加：
+Or add to your `composer.json`:
 
 ```json
 {
@@ -47,196 +53,216 @@ composer require mickeywaugh/gs1
 }
 ```
 
-## 🚀 快速开始
+## 🚀 Quick Start
 
-### SGTIN 编码示例
+### SGTIN Encoding
 
 ```php
 <?php
 
 use Mickeywaugh\Gs1\Gs1;
 
-// 创建 SGTIN 实例
+// Create an SGTIN instance
 $sgtin = Gs1::Sgtin([
-    'companyPrefixLength' => 7,      // 公司前缀长度 (6-12)
-    'tagSize' => 96,                  // 标签大小 (96 或 198)
-    'filterValue' => 1,               // 过滤值 (0-7)
+    'companyPrefixLength' => 7,      // Company prefix length (6-12); auto-inferred from CI if omitted
+    'tagSize' => 96,                  // Tag size (96 or 198)
+    'filterValue' => 1,               // Filter value (0-7)
     'schemeParameters' => [
-        'CI' => '01234567890128',     // 14位 GTIN（含校验位）
-        'serial' => 'ABC123'          // 序列号
+        'CI' => '01234567890128',     // 14-digit GTIN (including check digit)
+        'serial' => '123456'          // 96-bit tag requires a numeric serial
     ]
 ]);
 
-// 执行编码
-$result = $sgtin->encode();
+// Encode (always returns $sgtin itself; check the result with hasError())
+$sgtin->encode();
 
-if ($result) {
-    // 获取编码结果
+if (!$sgtin->hasError()) {
+    // Retrieve the encoding results
     echo "EPC URI: " . $sgtin->getEpcUri() . "\n";
     echo "Tag URI: " . $sgtin->getEpcTagURI() . "\n";
     echo "Raw URI: " . $sgtin->getEpcRawURI() . "\n";
     echo "Binary: " . $sgtin->getEpcBinary() . "\n";
     echo "Hex: " . $sgtin->getEpcHexaDecimal() . "\n";
 } else {
-    echo "编码失败: " . $sgtin->getErrorMsg() . "\n";
+    echo "Encoding failed: " . $sgtin->getErrorMsg() . "\n";
 }
 ```
 
-**输出示例：**
+**Sample output:**
 ```
-EPC URI: urn:epc:id:sgtin:1234567.0123456.ABC123
-Tag URI: urn:epc:tag:sgtin-96:1.1234567.0123456.ABC123
-Binary: 001100000101011101000010010101111111011100011001010011100111001101000000000000000000000000000000
-Hex: 3074257BF7194E7340000000
+EPC URI: urn:epc:id:sgtin:1234567.089012.123456
+Tag URI: urn:epc:tag:sgtin-96:1.1234567.089012.123456
+Raw URI: urn:epc:raw:96.x30344B5A1C56ED000001E240
+Binary: 001100000011010001001011010110100001110001010110111011010000000000000000000000011110001001000000
+Hex: 30344B5A1C56ED000001E240
 ```
 
-### SGTIN 解码示例
+### SGTIN Decoding
 
 ```php
 <?php
 
 use Mickeywaugh\Gs1\Epc\Sgtin;
 
-// 从十六进制字符串解码
-$hexCode = "3074257BF7194E7340000000";
+// Decode from a hexadecimal string (always returns an instance; check with hasError())
+$hexCode = "30344B5A1C56ED000001E240";
 $decoded = Sgtin::decode($hexCode);
 
-if ($decoded) {
+if (!$decoded->hasError()) {
     echo "GTIN: " . $decoded->getCI() . "\n";
-    echo "序列号: " . $decoded->getSerial() . "\n";
-    echo "公司前缀: " . $decoded->getCompanyPrefix() . "\n";
-    echo "项目参考: " . $decoded->getItemReference() . "\n";
-    echo "标签大小: " . $decoded->getTagSize() . " bits\n";
-    echo "过滤值: " . $decoded->getFilterValue() . "\n";
+    echo "Serial: " . $decoded->getSerial() . "\n";
+    echo "Company Prefix: " . $decoded->getCompanyPrefix() . "\n";
+    echo "Item Reference: " . $decoded->getItemReference() . "\n";
+    echo "Tag Size: " . $decoded->getTagSize() . " bits\n";
+    echo "Filter Value: " . $decoded->getFilterValue() . "\n";
 } else {
-    echo "解码失败\n";
+    echo "Decoding failed: " . $decoded->getErrorMsg() . "\n";
 }
 ```
 
-### GDTI 编码示例
+### GDTI Encoding
 
 ```php
 <?php
 
 use Mickeywaugh\Gs1\Gs1;
 
-// 创建 GDTI 实例
+// Create a GDTI instance (R26.0 GDTI-174 with alphanumeric serial)
 $gdti = Gs1::Gdti([
-    'companyPrefixLength' => 7,       // 公司前缀长度 (6-12)
-    'tagSize' => 96,                   // 标签大小 (96 或 113)
-    'filterValue' => 0,                // 过滤值 (0-7)
+    'companyPrefixLength' => 7,       // Company prefix length (6-12)
+    'tagSize' => 174,                  // Tag size (96 numeric, 174 alphanumeric, 113 legacy)
+    'filterValue' => 0,                // Filter value (0-7)
     'schemeParameters' => [
-        'CI' => '1234567123456',       // 13位 CI（公司前缀 + 文档类型）
-        'serial' => 'DOC-2024-001'     // 序列号
+        'CI' => '1234567123453',       // 13-digit GDTI (company prefix + document type + check digit)
+        'serial' => 'DOC-A1'           // GDTI-174: 1-17 GS3A3 chars (GDTI-96/113: numeric)
     ]
 ]);
 
-// 执行编码
-$result = $gdti->encode();
+// Encode
+$gdti->encode();
 
-if ($result) {
+if (!$gdti->hasError()) {
     echo "EPC URI: " . $gdti->getEpcUri() . "\n";
     echo "Tag URI: " . $gdti->getEpcTagURI() . "\n";
     echo "Hex: " . $gdti->getEpcHexaDecimal() . "\n";
+} else {
+    echo "Encoding failed: " . $gdti->getErrorMsg() . "\n";
 }
 ```
 
-### GDTI 解码示例
+### GDTI Decoding
 
 ```php
 <?php
 
 use Mickeywaugh\Gs1\Epc\Gdti;
 
-// 从十六进制字符串解码
-$hexCode = "2C00123456789ABCDEF01234";
+// Decode from a hexadecimal string
+$hexCode = "2C144B5A1C607200075BCD15";
 $decoded = Gdti::decode($hexCode);
 
-if ($decoded) {
-    echo "公司前缀: " . $decoded->getCompanyPrefix() . "\n";
-    echo "文档类型: " . $decoded->getItemReference() . "\n";
-    echo "序列号: " . $decoded->getSerial() . "\n";
+if (!$decoded->hasError()) {
+    echo "Company Prefix: " . $decoded->getCompanyPrefix() . "\n";
+    echo "Document Type: " . $decoded->getItemReference() . "\n";
+    echo "Serial: " . $decoded->getSerial() . "\n";
+} else {
+    echo "Decoding failed: " . $decoded->getErrorMsg() . "\n";
 }
 ```
 
-## 📚 详细文档
+### Other Schemes (SSCC / SGLN / GRAI / GIAI)
 
-### SGTIN 参数说明
+```php
+use Mickeywaugh\Gs1\Gs1;
 
-#### 公司前缀长度 (companyPrefixLength)
-- **范围**: 6-12
-- **说明**: GS1 分配给公司的唯一前缀长度
+// SSCC-96: 18-digit SSCC (extension digit + GCP + serial reference + check digit)
+$sscc = Gs1::encodeSscc(['companyPrefixLength' => 7, 'schemeParameters' => ['CI' => '001234567890123452']]);
 
-#### 标签大小 (tagSize)
-- **96 bits**: 固定长度序列号（最大 38 位二进制，约 2740 亿）
-- **198 bits**: 可变长度序列号（支持更长的序列号）
+// SGLN-96 / 195: 13-digit GLN (with check digit) + extension serial
+$sgln = Gs1::encodeSgln(['companyPrefixLength' => 7, 'schemeParameters' => ['CI' => '1234567123453', 'serial' => '123456789']]);
 
-#### 过滤值 (filterValue)
-| 值 | 含义 |
-|----|------|
-| 0 | 其他所有 |
-| 1 | POS 零售商品 |
-| 2 | 运输用整箱 |
-| 3 | 保留 |
-| 4 | 内包装贸易项目组 |
-| 5 | 保留 |
-| 6 | 单元负载 |
-| 7 | 产品内部组件 |
+// GRAI-96 / 170: 13-digit GRAI (with check digit, without AI 8003 leading zero) + serial
+$grai = Gs1::encodeGrai(['companyPrefixLength' => 7, 'schemeParameters' => ['CI' => '1234567123453', 'serial' => '123456789012']]);
 
-#### 方案参数 (schemeParameters)
+// GIAI-96 / 202: GCP + individual asset reference (no check digit, no separate serial)
+$giai = Gs1::encodeGiai(['companyPrefixLength' => 7, 'schemeParameters' => ['CI' => '123456712345678']]);
 
-**CI (Control Indicator)**
-- 14 位 GTIN 数字字符串
-- 包含校验位
-- 示例: `"01234567890128"`
+// Generic static encoding / decoding
+$epc = Gs1::encode('sscc', ['companyPrefixLength' => 7, 'schemeParameters' => ['CI' => '001234567890123452']]);
+$decoded = Gs1::decode('sscc', $epc->getEpcHexaDecimal());
+```
 
-**serial (序列号)**
-- 96 位标签: 数字字符串
-- 198 位标签: 1-20 个字符的字母数字字符串
+Implemented schemes and tag sizes:
 
-### GDTI 参数说明
+| Scheme | Tag Sizes | Input Parameters | Check Digit |
+|--------|-----------|------------------|-------------|
+| SGTIN | 96 / 198 | CI (14-digit GTIN), serial | GTIN check digit |
+| GDTI | 96 / 174 (113 legacy) | CI (13 digits), serial (numeric for 96/113, GS3A3 for 174) | GDTI check digit |
+| SSCC | 96 | CI (18-digit SSCC) | SSCC check digit |
+| SGLN | 96 / 195 | CI (13-digit GLN), serial | GLN check digit |
+| GRAI | 96 / 170 | CI (13 digits), serial | GRAI check digit |
+| GIAI | 96 / 202 | CI (13-31 characters) | None |
 
-#### 标签大小 (tagSize)
-- **96 bits**: 固定长度序列号
-- **113 bits**: 可变长度序列号（支持 1-17 个字符）
+## 📚 Detailed Documentation
 
-#### 方案参数 (schemeParameters)
+### Common Parameters
+
+#### Company Prefix Length (`companyPrefixLength`)
+- **Range**: 6-12
+- **Description**: Length of the GS1 company prefix; auto-inferred from the company-prefix index when omitted
+
+#### Tag Size (`tagSize`)
+- Varies by scheme; see the "Implemented schemes and tag sizes" table above
+
+#### Filter Value (`filterValue`)
+| Value | Meaning (SGTIN) |
+|-------|-----------------|
+| 0 | All Others |
+| 1 | Point of Sale (POS) Trade Item |
+| 2 | Full Case for Transport |
+| 3 | Reserved |
+| 4 | Inner Pack Trade Item Grouping |
+| 5 | Reserved |
+| 6 | Unit Load |
+| 7 | Component inside a product not intended for individual sale |
+
+### SGTIN Parameters
+
+#### Scheme Parameters (`schemeParameters`)
+
+**CI**
+- 14-digit GTIN string, including the check digit
+- Example: `"01234567890128"`
+
+**serial**
+- 96-bit tag: numeric string (up to 38 bits, ~274 billion)
+- 198-bit tag: 1-20 characters from the GS3A3 character set
+
+### GDTI Parameters
+
+#### Scheme Parameters (`schemeParameters`)
 
 **CI (Company Identifier)**
-- 13 位数字字符串
-- 结构: 公司前缀 (6-12位) + 文档类型 (剩余位数)
-- 示例: `"1234567123456"` (7位公司前缀 + 6位文档类型)
+- 13-digit string: company prefix (6-12 digits) + document type + check digit
+- The EPC `doctype` field is `12 - companyPrefixLength` digits and excludes the check digit
+- Example: `"1234567123453"` (7-digit company prefix + 5-digit document type + 1 check digit)
 
-**serial (序列号)**
-- 96 位标签: 数字字符串
-- 113 位标签: 1-17 个字符的字母数字字符串
+**serial**
+- GDTI-96 / 113 (legacy): numeric string (up to 13 / 17 digits)
+- GDTI-174 (R26.0): 1-17 characters from the GS3A3 character set
 
-## 🔧 高级用法
+## 🔧 Advanced Usage
 
-### 获取完整输出数据
+### Retrieving Complete Output
 
 ```php
 $output = $sgtin->getOutput();
 print_r($output);
 ```
 
-输出包含：
-- scheme: 方案信息
-- tagSize: 标签大小
-- filterValue: 过滤值
-- companyPrefixLength: 公司前缀长度
-- companyPrefix: 公司前缀
-- itemReference: 项目参考
-- serial: 序列号
-- CI: 控制指示符
-- epcURI: EPC URI
-- epcTagURI: EPC Tag URI
-- epcRawURI: EPC Raw URI
-- epcBinary: 二进制字符串
-- epcHexaDecimal: 十六进制字符串
-- error: 错误信息（如果有）
+The output includes: `scheme`, `tagSize`, `filterValue`, `companyPrefixLength`, `companyPrefix`, `itemReference`, `serial`, `CI`, `epcURI`, `epcTagURI`, `epcRawURI`, `epcBinary`, `epcHexaDecimal`, and `error`.
 
-### 错误处理
+### Error Handling
 
 ```php
 $sgtin = Gs1::Sgtin([
@@ -244,112 +270,165 @@ $sgtin = Gs1::Sgtin([
     'tagSize' => 96,
     'filterValue' => 1,
     'schemeParameters' => [
-        'CI' => 'INVALID_GTIN',  // 无效的 GTIN
+        'CI' => 'INVALID_GTIN',  // Invalid GTIN
         'serial' => '123'
     ]
 ]);
 
-$result = $sgtin->encode();
+$sgtin->encode();
 
-if (!$result) {
-    echo "错误代码: " . $sgtin->getErrorCode() . "\n";
-    echo "错误消息: " . $sgtin->getErrorMsg() . "\n";
+if ($sgtin->hasError()) {
+    echo "Error code: " . $sgtin->getErrorCode() . "\n";
+    echo "Error message: " . $sgtin->getErrorMsg() . "\n";
 }
 ```
 
-### 校验位计算
+### Static Shortcuts & Loop Optimization
+
+`encode()` / `decode()` always return the instance itself; check the result with `hasError()`. For batch processing, use static shortcuts or reuse a single instance to avoid repeated object creation:
+
+```php
+use Mickeywaugh\Gs1\Gs1;
+use Mickeywaugh\Gs1\Epc\Sgtin;
+
+// One-call static encoding / decoding
+$epc = Gs1::encodeSgtin(['schemeParameters' => ['CI' => '01234567890128', 'serial' => '123456']]);
+if (!$epc->hasError()) {
+    echo $epc->getEpcHexaDecimal();
+}
+$decoded = Gs1::decodeSgtin($epc->getEpcHexaDecimal());
+$decoded = Gs1::decode('gdti', $hexCode);      // Dispatch by scheme name
+
+// Pure static parsing: avoid object creation when you only need the fields
+$parsed = Sgtin::parse($hexCode);              // ['success' => bool, 'data' => [...], 'error' => [...]]
+
+// Reuse an instance inside a loop (setSchemeParameters clears the previous error)
+$sgtin = Gs1::Sgtin(['schemeParameters' => ['CI' => '01234567890128', 'serial' => '1']]);
+foreach ($serials as $serial) {
+    $sgtin->setSchemeParameters(['CI' => '01234567890128', 'serial' => $serial])->encode();
+    if (!$sgtin->hasError()) {
+        // Use $sgtin->getEpcHexaDecimal()
+    }
+}
+```
+
+### Check Digit Calculation
 
 ```php
 use Mickeywaugh\Gs1\Epc\Sgtin;
 
 $sgtin = new Sgtin();
-$checkDigit = $sgtin->getCheckDigit("0123456789012");  // 返回 "8"
+$checkDigit = $sgtin->getCheckDigit("0123456789012");  // Returns "8"
 $fullGtin = "0123456789012" . $checkDigit;  // "01234567890128"
 ```
 
-### 获取支持的选项
+### Listing Supported Options
 
 ```php
 $sgtin = new Sgtin();
 
-// 获取支持的公司前缀长度
+// Supported company prefix lengths
 $prefixLengths = $sgtin->getCompanyPrefixLengthOptions();
 // [6, 7, 8, 9, 10, 11, 12]
 
-// 获取支持的标签大小
+// Supported tag sizes
 $tagSizes = $sgtin->getTagSizeOptions();
 // [96 => "96 bits", 198 => "198 bits"]
 
-// 获取支持的过滤值
+// Supported filter values
 $filters = $sgtin->getFilterValueOptions();
 // [0 => "All Others", 1 => "Point of Sale...", ...]
 ```
 
-## 📋 更多示例
+## 📋 More Examples
 
-查看 `examples/` 目录获取更多示例：
+See the `examples/` directory for more examples:
 
-- [`examples/sgtin_example.php`](examples/sgtin_example.php) - SGTIN 完整示例
-- [`examples/gdti_example.php`](examples/gdti_example.php) - GDTI 完整示例
+- [`examples/sgtin_example.php`](examples/sgtin_example.php) - Full SGTIN example
+- [`examples/gdti_example.php`](examples/gdti_example.php) - Full GDTI example
 
-运行示例：
+Run them with:
 
 ```bash
 php examples/sgtin_example.php
 php examples/gdti_example.php
 ```
 
-## 🏗️ 架构设计
+## 🏗️ Architecture
 
 ```
 src/
-├── Gs1.php              # 主入口类（工厂模式）
+├── Gs1.php              # Main entry point (factory + static shortcuts)
 ├── Epc/
-│   ├── EpcBase.php      # EPC 抽象基类
-│   ├── Sgtin.php        # SGTIN 实现
-│   ├── Gdti.php         # GDTI 实现
-│   └── EpcMesg.php      # 错误消息管理
+│   ├── EpcInterface.php # EPC interface
+│   ├── EpcBase.php      # Abstract base class (encode/decode template methods)
+│   ├── EpcMesg.php      # Error message management
+│   ├── Sgtin.php        # SGTIN implementation
+│   ├── Gdti.php         # GDTI implementation
+│   ├── Sscc.php         # SSCC implementation
+│   ├── Sgln.php         # SGLN implementation
+│   ├── Grai.php         # GRAI implementation
+│   └── Giai.php         # GIAI implementation
 └── Spec/
-    ├── EpcSpec.php      # EPC 规范工具类
-    └── resData/         # JSON 配置文件
+    ├── EpcSpec.php      # EPC specification utilities (with static caching)
+    └── resData/         # Specification data files
+        ├── header-values.json
+        ├── gcp-prefix-map.php  # GS1 company prefix index (generated by tools/build-gcp-map.php)
+        ├── gcpprefixformatlist.xml
         ├── sgtin-96.json
         ├── sgtin-198.json
         ├── gdti-96.json
+        ├── gdti-174.json
         ├── gdti-113.json
         └── ...
+tools/
+└── build-gcp-map.php    # Regenerate the prefix index from the official XML
+tests/
+├── EpcCodecTest.php     # PHPUnit test cases
+└── run.php              # Zero-dependency test runner
 ```
 
-## 🤝 贡献
+### Running Tests
 
-欢迎提交 Issue 和 Pull Request！
+```bash
+composer test          # Zero-dependency runner, no phpunit installation required
+composer test:phpunit  # When phpunit is installed
+```
 
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 开启 Pull Request
+After GS1 updates the official `gcpprefixformatlist.xml`, run `composer build:gcp-map` to regenerate the prefix index. Enable OPcache in production so the index and JSON spec caches stay resident in memory.
 
-## 📄 许可证
+## 🤝 Contributing
 
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE) 文件
+Issues and Pull Requests are welcome!
 
-## 👤 作者
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
+3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
+4. Push to the branch (`git push origin feature/AmazingFeature`)
+5. Open a Pull Request
+
+## 📄 License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## 👤 Author
 
 **Mickeywaugh**
 - Email: mickeywaugh@163.com
 - GitHub: [@mickeywaugh](https://github.com/mickeywaugh)
 
-## 🙏 致谢
+## 🙏 Acknowledgements
 
-- [GS1](https://www.gs1.org/) - 提供 EPC 标准规范
-- [GS1 EPC Tag Data Standard Release 1.13](https://www.gs1.org/standards/epc-rfid-tag-data-standard)
+- [GS1](https://www.gs1.org/) - For the EPC standards
+- [GS1 General Specifications Release 26.0](https://ref.gs1.org/standards/genspecs/)
+- [GS1 EPC Tag Data Standard](https://www.gs1.org/standards/epc-rfid-tag-data-standard)
 
-## 📮 联系方式
+## 📮 Contact
 
-如有问题或建议，请通过以下方式联系：
-- 提交 GitHub Issue
-- 发送邮件至 mickeywaugh@163.com
+For questions or suggestions, please reach out via:
+- GitHub Issues
+- Email: mickeywaugh@163.com
 
 ---
 
-**⭐ 如果这个项目对你有帮助，请给我们一个 Star！**
+**⭐ If this project helps you, please give it a Star!**

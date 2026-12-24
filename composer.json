@@ -21,9 +21,6 @@
         "ext-simplexml": "*",
         "ext-mbstring": "*"
     },
-    "require-dev": {
-        "phpunit/phpunit": "^10.0"
-    },
     "license": "MIT",
     "autoload": {
         "psr-4": {
@@ -47,6 +44,11 @@
         "source": "https://github.com/mickeywaugh/gs1"
     },
     "funding": [],
+    "scripts": {
+        "test": "php tests/run.php",
+        "test:phpunit": "phpunit",
+        "build:gcp-map": "php tools/build-gcp-map.php"
+    },
     "config": {
         "sort-packages": true,
         "optimize-autoloader": true

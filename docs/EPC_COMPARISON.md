@@ -103,14 +103,14 @@ $gdti->encode();
 ```
 Pure Identity: urn:epc:id:sgtin:{companyPrefix}.{itemReference}.{serial}
 Tag URI:       urn:epc:tag:sgtin-{size}:{filter}.{companyPrefix}.{itemReference}.{serial}
-Raw URI:       urn:epc:raw:{size}:{binary}
+Raw URI:       urn:epc:raw:{bitCount}.x{hex}
 ```
 
 **GDTI**:
 ```
 Pure Identity: urn:epc:id:gdti:{companyPrefix}.{doctype}.{serial}
 Tag URI:       urn:epc:tag:gdti-{size}:{filter}.{companyPrefix}.{doctype}.{serial}
-Raw URI:       urn:epc:raw:{size}:{binary}
+Raw URI:       urn:epc:raw:{bitCount}.x{hex}
 ```
 
 ### 二进制结构对比

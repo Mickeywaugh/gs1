@@ -111,7 +111,7 @@ GDTI 由以下部分组成：
 
 - **Pure Identity URI**: `urn:epc:id:gdti:{companyPrefix}.{doctype}.{serial}`
 - **Tag URI**: `urn:epc:tag:gdti-{tagSize}:{filter}.{companyPrefix}.{doctype}.{serial}`
-- **Raw URI**: `urn:epc:raw:{tagSize}:{binary}`
+- **Raw URI**: `urn:epc:raw:{bitCount}.x{hex}`（符合 GS1 TDS，`bitCount` 为 16 位对齐后的实际位数）
 
 ## 参数说明
 

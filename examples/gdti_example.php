@@ -6,7 +6,7 @@
  * GDTI (Global Document Type Identifier) 是GS1标准下用于标识文档类型的EPC编码方案
  */
 
-require_once str_replace('mickeywaugh/gs1/examples', '', __DIR__) . 'autoload.php';
+require_once __DIR__ . '/../vendor/autoload.php';
 
 use Mickeywaugh\Gs1\Gs1;
 use Mickeywaugh\Gs1\Epc\Gdti;
@@ -24,11 +24,12 @@ $companyPrefixLength = 7;  // 公司前缀长度 (6-12)
 $tagSize = 96;             // 标签大小 (96 或 113)
 $filterValue = 0;          // 过滤值 (0-7)
 
-// CI (Company Identifier) = 公司前缀 + 文档类型，总共13位
-$CI = "1234567123456";     // 7位公司前缀 + 6位文档类型
-$serial = "ABC123";        // 序列号
+// CI = 13位 GDTI = 公司前缀 + 文档类型 + 校验位（7位前缀 + 5位文档类型 + 1位校验位）
+$CI = "1234567123453";     // 校验位按 GS1 7.9.1 Mod-10 计算
+$serial = "123456789";     // GDTI-96/113 序列号必须为数字
 
 $gdtiEpc = Gs1::Gdti([
+    'companyPrefixLength' => $companyPrefixLength,
     'tagSize' => $tagSize,
     'filterValue' => $filterValue,
     'schemeParameters' => [
@@ -38,13 +39,14 @@ $gdtiEpc = Gs1::Gdti([
 ]);
 
 $result = $gdtiEpc->encode();
+$encodedSerial = $serial;
 
 if (!$result->hasError()) {
     echo "   ✓ 编码成功!\n";
     echo "   公司前缀长度: {$companyPrefixLength}\n";
     echo "   标签大小: {$tagSize} bits\n";
     echo "   过滤值: {$filterValue}\n";
-    echo "   CI (公司前缀+文档类型): {$CI}\n";
+    echo "   CI (公司前缀+文档类型+校验位): {$CI}\n";
     echo "   序列号: {$serial}\n";
     echo "   公司前缀: " . $gdtiEpc->getCompanyPrefix() . "\n";
     echo "   文档类型: " . $gdtiEpc->getItemReference() . "\n";
@@ -59,10 +61,10 @@ if (!$result->hasError()) {
 
 echo "\n";
 
-// 示例2: 113位标签编码（可变长度序列号）
-echo "2. 113位 GDTI 编码 (可变长度):\n";
+// 示例2: 113位标签编码（较长数字序列号）
+echo "2. 113位 GDTI 编码:\n";
 $tagSize = 113;
-$serial = "DOC-2024-001";  // 更长的序列号
+$serial = "12345678";      // 数字序列号（最多17位）
 
 $gdtiEpc2 = Gs1::Gdti([
     'companyPrefixLength' => $companyPrefixLength,
@@ -92,21 +94,22 @@ echo "\n";
 // 示例3: 不同公司前缀长度的编码
 echo "3. 不同公司前缀长度的 GDTI 编码:\n";
 $testCases = [
-    ['prefixLen' => 6, 'CI' => '1234561234567'],
-    ['prefixLen' => 8, 'CI' => '1234567812345'],
-    ['prefixLen' => 10, 'CI' => '1234567890123'],
-    ['prefixLen' => 12, 'CI' => '1234567890123']
+    ['prefixLen' => 6, 'CI' => '1234561234562'],
+    ['prefixLen' => 8, 'CI' => '1234567812344'],
+    ['prefixLen' => 10, 'CI' => '1234567890120'],
+    ['prefixLen' => 12, 'CI' => '1234567890120']
 ];
 
 foreach ($testCases as $case) {
     $gdtiTest = Gs1::Gdti([
+        'companyPrefixLength' => $case['prefixLen'],
         'tagSize' => 96,
         'filterValue' => 0,
         'schemeParameters' => [
             'CI' => $case['CI'],
-            'serial' => 'DOC001'
+            'serial' => '1'
         ]
-    ])->setCompanyPrefixLength($case['prefixLen']);
+    ])->encode();
 
     if (!$gdtiTest->hasError()) {
         echo "   ✓ 公司前缀长度 {$case['prefixLen']}: 公司前缀=" .
@@ -145,9 +148,9 @@ if (!$result->hasError()) {
         echo "\n   【验证】编码与解码一致性检查:\n";
         echo "   原始CI: {$CI}\n";
         echo "   解码CI: " . $decodedEpc->getCI() . "\n";
-        echo "   原始序列号: {$serial}\n";
+        echo "   原始序列号: {$encodedSerial}\n";
         echo "   解码序列号: " . $decodedEpc->getSerial() . "\n";
-        $isConsistent = ($CI === $decodedEpc->getCI() && $serial === $decodedEpc->getSerial());
+        $isConsistent = ($CI === $decodedEpc->getCI() && $encodedSerial === $decodedEpc->getSerial());
         echo "   一致性: " . ($isConsistent ? "✓ 通过" : "✗ 失败") . "\n";
     } else {
         echo "   ✗ 解码失败!\n";
@@ -158,7 +161,7 @@ echo "\n";
 
 // 示例2: 从另一个十六进制字符串解码
 echo "2. 从已知十六进制解码:\n";
-$testHex = "2C00123456789ABCDEF01234";  // 示例十六进制
+$testHex = "2C144B5A1C607200075BCD15";  // 合法 GDTI-96 十六进制
 echo "   输入十六进制: {$testHex}\n";
 
 $decodedEpc2 = Gdti::decode($testHex);
@@ -214,7 +217,7 @@ $badGdti2 = Gs1::Gdti([
     'tagSize' => 96,
     'filterValue' => 0,
     'schemeParameters' => [
-        'CI' => '1234567123456'  // 缺少 serial 参数
+        'CI' => '1234567123453'  // 缺少 serial 参数
     ]
 ])->setCompanyPrefixLength(7);
 

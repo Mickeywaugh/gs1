@@ -129,7 +129,7 @@ class EpcMesg
      * 
      * @example
      * ```php
-     * $msg = EpcMesg::getMessage(EpcMesg::PARAM_MISSING, ['companyPrefix']);
+     * $msg = EpcMesg::getMessage(EpcMesg::PARAM_MISSING, 'companyPrefix');
      * // Returns: "Parameter 'companyPrefix' is required."
      * ```
      */

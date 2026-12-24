@@ -6,7 +6,7 @@
  * SGTIN (Serialized Global Trade Item Number) 是GS1标准下用于标识贸易项目的EPC编码方案
  */
 
-require_once str_replace('mickeywaugh/gs1/examples', '', __DIR__) . 'autoload.php';
+require_once __DIR__ . '/../vendor/autoload.php';
 
 use Mickeywaugh\Gs1\Gs1;
 use Mickeywaugh\Gs1\Epc\Sgtin;
@@ -102,13 +102,14 @@ $testCases = [
 
 foreach ($testCases as $case) {
     $sgtinTest = Gs1::Sgtin([
+        'companyPrefixLength' => $case['prefixLen'],
         'tagSize' => 96,
         'filterValue' => 0,
         'schemeParameters' => [
             'CI' => $case['CI'],
             'serial' => '1'
         ]
-    ])->setCompanyPrefixLength($case['prefixLen']);
+    ])->encode();
 
     if (!$sgtinTest->hasError()) {
         echo "   ✓ 公司前缀长度 {$case['prefixLen']}: 公司前缀=" .
@@ -131,7 +132,7 @@ if (!$result->hasError()) {
 
     $decodedEpc = Sgtin::decode($epcHex);
 
-    if ($decodedEpc->hasError()) {
+    if (!$decodedEpc->hasError()) {
         echo "   ✓ 解码成功!\n";
         echo "   公司前缀长度: " . $decodedEpc->getCompanyPrefixLength() . "\n";
         echo "   标签大小: " . $decodedEpc->getTagSize() . " bits\n";

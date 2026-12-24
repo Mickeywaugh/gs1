@@ -24,8 +24,8 @@ class EpcSpec
     public static string $hexChar = "0123456789ABCDEFabcdef";
     public static string $upperHexChar = "0123456789ABCDEF";
     public static string $escape = "%FF";
-    public static string $gs3A3Char;
-    public static string $cpRefChar;
+    public static string $gs3A3Char = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!\'()*+,-.:;=_';
+    public static string $cpRefChar = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-%2F%23';
 
     // 将正则表达式存储为静态属性以避免每次调用时重新编译
     public static string $regUpperAlpha = '/^[A-Z]*$/';
@@ -37,8 +37,8 @@ class EpcSpec
     public static string $regZeroComponent = "0";
     public static string $regNumericComponent = '/^[0-9]*$/';
     public static string $regNonZeroComponent = '/^[1-9]*$/';
-    public static string $regPaddedNumericComponent = "/^[d+]*$/";
-    public static string $regPaddedNumericComponentOrEmpty = "/^[d*]*$/";
+    public static string $regPaddedNumericComponent = '/^[0-9]+$/';
+    public static string $regPaddedNumericComponentOrEmpty = '/^[0-9]*$/';
     public static string $regHexComponent = "/^[0-9A-F]*$/";
     public static string $regHexComponentOrEmpty = "/^[0-9A-F*]*$/";
     public static string $regGS3A3Component = '/^[0-9A-Za-z!%-?]*$/';
@@ -144,12 +144,6 @@ class EpcSpec
         'itip' => '8006',
     ];
 
-    public function __construct()
-    {
-        self::$gs3A3Char = self::$digit . self::$upperAlpha . self::$lowerAlpha . self::$otherAlpha;
-        self::$cpRefChar = self::$digit . self::$upperAlpha .  "-" . "%2F" . "%23";
-    }
-
     // 通用辅助方法，用于简化布尔返回的正则匹配
     private static function matchRegex(string $string, string $regex): bool
     {
@@ -159,6 +153,9 @@ class EpcSpec
 
     public static function isPaddedNumericComponent(string $string, bool $allowEmpty = false): bool
     {
+        if ($string === '') {
+            return $allowEmpty;
+        }
         $regex = $allowEmpty ? self::$regPaddedNumericComponentOrEmpty : self::$regPaddedNumericComponent;
         return self::matchRegex($string, $regex);
     }
@@ -177,6 +174,9 @@ class EpcSpec
 
     public static function isHexComponent(string $string, bool $allowEmpty = false): bool
     {
+        if ($string === '') {
+            return $allowEmpty;
+        }
         $regex = $allowEmpty ? self::$regHexComponentOrEmpty : self::$regHexComponent;
         return self::matchRegex($string, $regex);
     }
@@ -202,7 +202,7 @@ class EpcSpec
         $len = strlen($binString);
         // split the binary string into 7-bit binary strings
         for ($i = 0; $i < $len; $i += 7) {
-            $strBin = mb_substr($binString, $i, 7);
+            $strBin = substr($binString, $i, 7);
             $retChars .= chr(bindec($strBin));
         }
         return $retChars;
@@ -212,15 +212,10 @@ class EpcSpec
     public static function char2Bin(string $chars): string
     {
         $binString = "";
-        $i = 0;
-        while ($i <= strlen($chars)) {
-            // get single character
-            $char = substr($chars, $i, 1);
-            // get character hexadecimal value
-            $hex = dechex(ord($char));
-            $i += 1;
-            // convert hexadecimal to binary, string padding 7-bit with 0
-            $binString .= str_pad(base_convert($hex, 16, 2), 7, 0, 0);
+        $len = strlen($chars);
+        for ($i = 0; $i < $len; $i++) {
+            // convert hexadecimal value to 7-bit binary string
+            $binString .= str_pad(decbin(ord($chars[$i])), 7, '0', STR_PAD_LEFT);
         }
         return $binString;
     }
@@ -231,13 +226,9 @@ class EpcSpec
         return strtoupper(dechex(ord($char)));
     }
 
-    public static function hex2char(string $hex): string
+    public static function hex2char(string $hex): ?string
     {
-        if (isset(self::$mapHexChar[$hex])) {
-            return self::$mapHexChar[$hex];
-        } else {
-            return false;
-        }
+        return self::$mapHexChar[$hex] ?? null;
     }
 
     //string
@@ -338,17 +329,7 @@ class EpcSpec
      */
     public static function encodingString(string $string): string
     {
-        $stringBin = '';
-        $i = 0;
-        while ($i <= strlen($string)) {
-            $str = substr($string, $i, 1);
-            $hex = self::char2hex($str);
-            $i += 1;
-            // EpcUtil::Log("$str=>$hex");
-            $stringBin .= str_pad(base_convert($hex, 16, 2), 7, 0, 0);
-        }
-        // EpcUtil::Log("$string =>out put string binary:" . $stringBin);
-        return $stringBin;
+        return self::char2Bin($string);
     }
 
     /**
@@ -361,10 +342,12 @@ class EpcSpec
         $retString = '';
         $len = strlen($binString);
         for ($i = 0; $i < $len; $i += 7) {
-            $bin = mb_substr($binString, $i, 7);
-            $hex = base_convert($bin, 2, 16);
-            // EpcUtil::Log("$bin=>" . self::hex2char($hex));
-            $retString .= self::hex2char($hex);
+            $bin = substr($binString, $i, 7);
+            $hex = strtoupper(str_pad(dechex(bindec($bin)), 2, '0', STR_PAD_LEFT));
+            $char = self::$mapHexChar[$hex] ?? null;
+            if ($char !== null) {
+                $retString .= $char;
+            }
         }
         return $retString;
     }
@@ -455,16 +438,22 @@ class EpcSpec
      */
     public static function getDataStandard(string $epcScheme): array
     {
-        $jsonFile = sprintf(__DIR__ . '/resData/%s.json', strtolower($epcScheme));
-
-        if (!is_file($jsonFile)) {
-            return [];
+        static $cache = [];
+        $key = strtolower($epcScheme);
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
         }
-        $jsonString = file_get_contents($jsonFile);
-        $data = json_decode($jsonString, true);
-        return $data;
-    }
 
+        $jsonFile = __DIR__ . "/resData/{$key}.json";
+        $data = [];
+        if (is_file($jsonFile)) {
+            $decoded = json_decode((string)file_get_contents($jsonFile), true);
+            if (is_array($decoded)) {
+                $data = $decoded;
+            }
+        }
+        return $cache[$key] = $data;
+    }
 
     /**
      * @param string $header epc header value in Hexadecimal string;
@@ -472,18 +461,13 @@ class EpcSpec
      */
     public static function getHeaderValues(string $header): ?array
     {
-        $jsonFile = __DIR__ . "/resData/header-values.json";
-
-        if (!is_file($jsonFile)) {
-            return [];
+        static $cache = null;
+        if ($cache === null) {
+            $jsonFile = __DIR__ . '/resData/header-values.json';
+            $decoded = is_file($jsonFile) ? json_decode((string)file_get_contents($jsonFile), true) : [];
+            $cache = is_array($decoded) ? $decoded : [];
         }
-
-        $jsonString = file_get_contents($jsonFile);
-        $headerValues = json_decode($jsonString, true);
-        if (!array_key_exists($header, $headerValues)) {
-            return [];
-        }
-        return $headerValues[$header];
+        return $cache[$header] ?? [];
     }
 
     /**
@@ -492,27 +476,57 @@ class EpcSpec
      */
     public static function getCompanyPrefixLength(string $ci): int
     {
-        // 使用静态缓存避免重复加载XML文件
-        static $xmlCache = null;
-        $prefixLenth = 7;
+        static $prefixMap = null;
+        $defaultLength = 7;
+        if ($ci === '') {
+            return $defaultLength;
+        }
+
+        if ($prefixMap === null) {
+            $mapFile = __DIR__ . '/resData/gcp-prefix-map.php';
+            $prefixMap = is_file($mapFile) ? require $mapFile : [];
+        }
+
+        // 按前缀长度从长到短做哈希查找（最长前缀匹配，O(1)）
+        if ($prefixMap !== []) {
+            $maxLen = min(strlen($ci), 12);
+            for ($len = $maxLen; $len >= 3; $len--) {
+                $key = 'p' . substr($ci, 0, $len);
+                if (isset($prefixMap[$key])) {
+                    return $prefixMap[$key];
+                }
+            }
+            return $defaultLength;
+        }
+
+        // 索引缺失时回退到直接解析 XML
+        return self::getCompanyPrefixLengthFromXml($ci, $defaultLength);
+    }
+
+    private static function getCompanyPrefixLengthFromXml(string $ci, int $defaultLength): int
+    {
         $GCPFile = __DIR__ . '/resData/gcpprefixformatlist.xml';
         if (!is_file($GCPFile)) {
-            return $prefixLenth;
+            return $defaultLength;
+        }
+        $xml = simplexml_load_file($GCPFile, 'SimpleXMLElement', LIBXML_NOCDATA);
+        if ($xml === false) {
+            return $defaultLength;
         }
 
-        // 首次加载时解析XML并构建映射表
-        if ($xmlCache === null) {
-            $xmlCache = simplexml_load_file($GCPFile, "SimpleXMLElement", LIBXML_NOCDATA);
-        }
-
-        foreach ($xmlCache as $node) {
+        $bestPrefixLen = -1;
+        $bestGcpLength = $defaultLength;
+        foreach ($xml as $node) {
             $prefix = (string)$node->attributes()->prefix[0];
-            $gcpLength = (int)$node->attributes()->gcpLength[0];
-            if (strpos($ci, $prefix) === 1) {
-                $prefixLenth = $gcpLength;
-                break;
+            if ($prefix === '' || strpos($ci, $prefix) !== 0) {
+                continue;
+            }
+            $prefixLen = strlen($prefix);
+            if ($prefixLen > $bestPrefixLen) {
+                $bestPrefixLen = $prefixLen;
+                $bestGcpLength = (int)$node->attributes()->gcpLength[0];
             }
         }
-        return $prefixLenth;
+        return $bestGcpLength;
     }
 }

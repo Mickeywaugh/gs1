@@ -16,10 +16,14 @@ use Mickeywaugh\Gs1\Spec\EpcSpec;
  * @license MIT
  * @abstract
  */
-abstract class EpcBase
+abstract class EpcBase implements EpcInterface
 {
     /** URI前缀常量 */
     protected const URI_PREFIX = 'urn:epc:id';
+    protected const BIT_ALIGNMENT = 16;
+
+    /** 方案名，由子类覆盖 */
+    protected const SCHEME_NAME = '';
     protected const TAG_PREFIX = 'urn:epc:tag';
     protected const RAW_PREFIX = 'urn:epc:raw';
 
@@ -120,6 +124,16 @@ abstract class EpcBase
     {
         $this->errorCode = $_errorCode;
         $this->errorMsg = EpcMesg::getMessage($_errorCode, ...$parameters);
+        return $this;
+    }
+
+    /**
+     * 清除错误状态，便于在循环中复用同一实例
+     */
+    public function clearError(): static
+    {
+        $this->errorCode = null;
+        $this->errorMsg = null;
         return $this;
     }
 
@@ -228,14 +242,17 @@ abstract class EpcBase
      * @param ?int $_companyPrefixLength 公司前缀长度，为空时从CI自动计算
      * @return static 返回自身
      */
-    public function setCompanyPrefixLength(?int $_companyPrefixLength = 7): static
+    public function setCompanyPrefixLength(?int $_companyPrefixLength = null): static
     {
         $length = $_companyPrefixLength;
-        $catchLenth = EpcSpec::getCompanyPrefixLength($this->CI);
-        if ($catchLenth > 0) {
-            $length = $catchLenth;
+        if ($length === null) {
+            // 未显式指定时，才依据 CI 从 GS1 前缀表中推断
+            $length = EpcSpec::getCompanyPrefixLength($this->CI);
+            if (!in_array($length, $this->getCompanyPrefixLengthOptions(), true)) {
+                $length = 7;
+            }
         }
-        if (!in_array($length, $this->getCompanyPrefixLengthOptions())) {
+        if (!in_array($length, $this->getCompanyPrefixLengthOptions(), true)) {
             return $this->setError(EpcMesg::PARAM_OUTOF_RANGE, "Company prefix length is out of range. $length");
         }
 
@@ -634,33 +651,412 @@ abstract class EpcBase
         return EpcSpec::getDataStandard($this->scheme . '-' . $this->tagSize)[$nodeName] ?? [];
     }
 
-    // ==================== 编码解码方法（子类实现）====================
+    // ==================== 编码/解码模板方法 ====================
 
     /**
-     * 编码EPC数据
-     * 
-     * 此方法应在子类中实现具体的编码逻辑
-     * 
-     * @return static 返回自身
-     * @abstract
+     * 编码模板方法：始终返回 $this，调用方通过 hasError() 判断结果
      */
-    abstract public function encode(): static;
+    final public function encode(): static
+    {
+        if ($this->hasError()) {
+            return $this;
+        }
+
+        if (!$this->validateEncodeInput()) {
+            return $this;
+        }
+
+        $companyPrefixLength = $this->resolveCompanyPrefixLength();
+        if ($companyPrefixLength === null) {
+            return $this;
+        }
+
+        $standard = $this->getEpcStandard('BINARY');
+        if (empty($standard) || !isset($standard['option'][$companyPrefixLength])) {
+            return $this->setError(EpcMesg::EPC_STANDARD_ERROR, "{$this->scheme}-{$this->tagSize}");
+        }
+        $option = $standard['option'][$companyPrefixLength];
+        $fields = $option['field'];
+
+        [$companyPrefix, $itemReference] = $this->splitCI($companyPrefixLength);
+        $this->companyPrefixLength = $companyPrefixLength;
+        $this->companyPrefix = $companyPrefix;
+        $this->itemReference = $itemReference;
+
+        $binary = $standard['prefixMatch']
+            . str_pad(decbin($this->filterValue), (int)$fields['filter']['bitLength'], '0', STR_PAD_LEFT)
+            . $option['filter'];
+
+        foreach (static::getBinaryFieldOrder() as $fieldName) {
+            $fieldDef = $fields[$fieldName] ?? [];
+            $bitLength = (int)($fieldDef['bitLength'] ?? 0);
+            if ($bitLength <= 0) {
+                return $this->setError(EpcMesg::EPC_STANDARD_ERROR, "Field {$fieldName}");
+            }
+            $encoded = $this->encodeField($fieldName, $bitLength, $fieldDef);
+            if ($encoded === null) {
+                return $this;
+            }
+            $binary .= $encoded;
+        }
+
+        $storageLength = self::alignedBitLength($this->tagSize);
+        if (strlen($binary) > $storageLength) {
+            return $this->setError(EpcMesg::EPC_BINARY_LENGTH_ERROR);
+        }
+        $binary = str_pad($binary, $storageLength, '0', STR_PAD_RIGHT);
+
+        $this->epcBinary = $binary;
+        $this->epcHexaDecimal = EpcSpec::numberBaseConvert($binary, 2, 16);
+        $this->encodeScheme = $this->scheme . '-' . $this->tagSize;
+        $this->buildUris();
+
+        return $this;
+    }
 
     /**
-     * 解码EPC数据
-     * 
-     * 此方法应在子类中实现具体的解码逻辑
-     * 
-     * @param string $epcHexString EPC十六进制字符串
-     * @return static|null 成功时返回实例，失败时返回null
+     * 解码模板方法：始终返回 $this（新实例），调用方通过 hasError() 判断结果
      */
-    abstract public static function decode(string $epcHexString): static;
+    final public static function decode(string $epcHexString): static
+    {
+        $instance = new static();
+        $instance->clearError();
+        $result = static::parse($epcHexString);
+        if (!$result['success']) {
+            return $instance->setError($result['error']['code'], ...$result['error']['params']);
+        }
+
+        $d = $result['data'];
+        $instance->scheme = static::SCHEME_NAME;
+        $instance->tagSize = $d['tagSize'];
+        $instance->filterValue = $d['filterValue'];
+        $instance->companyPrefixLength = $d['companyPrefixLength'];
+        $instance->companyPrefix = $d['companyPrefix'];
+        $instance->itemReference = $d['itemReference'];
+        $instance->serial = $d['serial'];
+        $instance->CI = $d['CI'];
+        $instance->epcBinary = $d['epcBinary'];
+        $instance->epcHexaDecimal = $d['epcHexaDecimal'];
+        $instance->headerStruct = $d['headerStruct'];
+        $instance->schemeParameters = ['CI' => $d['CI'], 'serial' => $d['serial']];
+        $instance->encodeScheme = $instance->scheme . '-' . $instance->tagSize;
+        $instance->buildUris();
+
+        return $instance;
+    }
+
+    /**
+     * 纯静态解码入口：返回结构化数组，循环大量解码时可避免对象创建开销
+     *
+     * @return array{success: bool, data?: array, error?: array{code: int, params: array}}
+     */
+    final public static function parse(string $epcHex): array
+    {
+        $fail = static fn(int $code, ...$params): array => [
+            'success' => false,
+            'error' => ['code' => $code, 'params' => $params],
+        ];
+
+        if ($epcHex === '' || !EpcSpec::isHexChars($epcHex) || strlen($epcHex) % 2 !== 0) {
+            return $fail(EpcMesg::EPC_HEX_FORMAT_ERROR);
+        }
+        $epcHex = strtoupper($epcHex);
+
+        $headerStruct = EpcSpec::getHeaderValues(substr($epcHex, 0, 2));
+        if (empty($headerStruct) || ($headerStruct['scheme'] ?? '') !== static::SCHEME_NAME) {
+            return $fail(EpcMesg::EPC_HEADER_ERROR);
+        }
+
+        $tagSize = (int)$headerStruct['tagSize'];
+        $storageLength = self::alignedBitLength($tagSize);
+        $binary = EpcSpec::numberBaseConvert($epcHex, 16, 2);
+        if (strlen($binary) > $storageLength) {
+            return $fail(EpcMesg::EPC_BINARY_LENGTH_ERROR);
+        }
+        $binary = str_pad($binary, $storageLength, '0', STR_PAD_LEFT);
+
+        // 16 位对齐填充位必须全为 0
+        if (strpos(substr($binary, $tagSize), '1') !== false) {
+            return $fail(EpcMesg::EPC_BINARY_FORMAT_ERROR);
+        }
+        $logicalBinary = substr($binary, 0, $tagSize);
+
+        $standard = EpcSpec::getDataStandard(static::SCHEME_NAME . '-' . $tagSize)['BINARY'] ?? [];
+        if (empty($standard)) {
+            return $fail(EpcMesg::EPC_STANDARD_ERROR);
+        }
+
+        $filterBin = substr($logicalBinary, 8, 3);
+        $partitionBin = substr($logicalBinary, 11, 3);
+
+        $segmentTable = null;
+        foreach ($standard['option'] as $val) {
+            if ($val['filter'] === $partitionBin) {
+                $segmentTable = $val;
+                break;
+            }
+        }
+        if ($segmentTable === null) {
+            return $fail(EpcMesg::EPC_BINARY_FORMAT_ERROR);
+        }
+
+        $fields = $segmentTable['field'];
+        $cpl = (int)$segmentTable['optionKey'];
+        $offset = 14;
+        $values = [];
+        foreach (static::getBinaryFieldOrder() as $fieldName) {
+            $fieldDef = $fields[$fieldName] ?? [];
+            $bitLength = (int)($fieldDef['bitLength'] ?? 0);
+            if ($bitLength <= 0) {
+                return $fail(EpcMesg::EPC_STANDARD_ERROR);
+            }
+            $segment = substr($logicalBinary, $offset, $bitLength);
+            $offset += $bitLength;
+
+            if (static::isCharacterField($fieldName, $fieldDef)) {
+                $value = EpcSpec::decodingString($segment);
+                if (!static::validateDecodedField($fieldName, $value)) {
+                    return $fail(EpcMesg::EPC_BINARY_FORMAT_ERROR);
+                }
+            } else {
+                $decimals = static::getFieldDecimalLength($fieldName, $cpl);
+                if ($decimals === 0) {
+                    // 0 位数字字段（如 cpl=12 时的 doctype/locationref），对应位必须全为 0
+                    if (strpos($segment, '1') !== false) {
+                        return $fail(EpcMesg::EPC_BINARY_FORMAT_ERROR);
+                    }
+                    $value = '';
+                } else {
+                    $value = (string)bindec($segment);
+                    if ($decimals !== null) {
+                        $value = str_pad($value, $decimals, '0', STR_PAD_LEFT);
+                    }
+                }
+            }
+            $values[$fieldName] = $value;
+        }
+
+        $companyPrefix = $values['gs1companyprefix'];
+        $itemReference = $values[static::getItemReferenceFieldName()] ?? '';
+        $serial = $values['serial'] ?? '';
+        $ci = static::buildCI($companyPrefix, $itemReference);
+        if ($ci === null) {
+            return $fail(EpcMesg::EPC_BINARY_FORMAT_ERROR);
+        }
+
+        return [
+            'success' => true,
+            'data' => [
+                'tagSize' => $tagSize,
+                'filterValue' => bindec($filterBin),
+                'companyPrefixLength' => (int)$segmentTable['optionKey'],
+                'companyPrefix' => $companyPrefix,
+                'itemReference' => $itemReference,
+                'serial' => $serial,
+                'CI' => $ci,
+                'epcBinary' => $binary,
+                'epcHexaDecimal' => $epcHex,
+                'headerStruct' => $headerStruct,
+            ],
+        ];
+    }
+
+    // ==================== 模板方法钩子（子类实现）====================
+
+    abstract protected function validateEncodeInput(): bool;
+
+    /** @return array{0: string, 1: string} [companyPrefix, itemReference] */
+    abstract protected function splitCI(int $companyPrefixLength): array;
+
+    abstract protected static function buildCI(string $companyPrefix, string $itemReference): ?string;
+
+    /** @return string[] 除 filter/partition 外的二进制字段顺序 */
+    abstract protected static function getBinaryFieldOrder(): array;
+
+    abstract protected static function getItemReferenceFieldName(): string;
+
+    /** 字段是否为字符编码（7-bit GS3A3），默认依据 JSON 的 bitPadDir=RIGHT */
+    protected static function isCharacterField(string $fieldName, array $fieldDef): bool
+    {
+        return ($fieldDef['bitPadDir'] ?? 'LEFT') === 'RIGHT';
+    }
+
+    /** 数字字段解码时应补齐的十进制长度，null 表示不补齐（按原值） */
+    protected static function getFieldDecimalLength(string $fieldName, int $companyPrefixLength): ?int
+    {
+        if ($fieldName === 'gs1companyprefix') {
+            return $companyPrefixLength;
+        }
+        return null;
+    }
+
+    /** 编码时取字段值，子类可覆盖以支持多字段方案 */
+    protected function getFieldValue(string $fieldName): ?string
+    {
+        return match ($fieldName) {
+            'gs1companyprefix' => $this->companyPrefix,
+            'serial' => $this->serial,
+            default => $this->itemReference,
+        };
+    }
+
+    /** 字符字段的校验正则 */
+    protected function getCharacterFieldPattern(string $fieldName): ?string
+    {
+        return $this->getSchemeParameterFields()['serial']['pattern'] ?? null;
+    }
+
+    protected static function validateDecodedField(string $fieldName, string $value): bool
+    {
+        return $value !== '';
+    }
+
+    protected function resolveCompanyPrefixLength(): ?int
+    {
+        $length = $this->companyPrefixLength;
+        if ($length <= 0) {
+            $length = EpcSpec::getCompanyPrefixLength($this->CI);
+        }
+        if (!in_array($length, $this->getCompanyPrefixLengthOptions(), true)) {
+            $this->setError(EpcMesg::PARAM_OUTOF_RANGE, "Company prefix length is out of range. $length");
+            return null;
+        }
+        return $length;
+    }
+
+    protected function encodeField(string $fieldName, int $bitLength, array $fieldDef): ?string
+    {
+        $value = $this->getFieldValue($fieldName);
+        if ($value === null) {
+            $this->setError(EpcMesg::EPC_STANDARD_ERROR, "Field {$fieldName}");
+            return null;
+        }
+
+        // 0 位数字字段（如 cpl=12 时的 doctype/locationref）：与解码端一致，输出 bitLength 个 0 位
+        if (static::getFieldDecimalLength($fieldName, $this->companyPrefixLength) === 0 && $value === '') {
+            return str_repeat('0', $bitLength);
+        }
+
+        if (static::isCharacterField($fieldName, $fieldDef)) {
+            $pattern = $this->getCharacterFieldPattern($fieldName);
+            if ($pattern === null || preg_match($pattern, $value) !== 1) {
+                $this->setError(EpcMesg::PARAM_FORMAT_ERROR, "Invalid value for {$fieldName}");
+                return null;
+            }
+            $bin = EpcSpec::encodingString($value);
+            if (strlen($bin) > $bitLength) {
+                $this->setError(EpcMesg::PARAM_FORMAT_ERROR, "{$fieldName} exceeds tag capacity");
+                return null;
+            }
+            return str_pad($bin, $bitLength, '0', STR_PAD_RIGHT);
+        }
+
+        if (!EpcSpec::isNumericComponent($value) || !self::isDecimalWithinBits($value, $bitLength)) {
+            $this->setError(EpcMesg::PARAM_FORMAT_ERROR, "Field {$fieldName} value '{$value}' does not fit in {$bitLength} bits");
+            return null;
+        }
+        return str_pad(decbin((int)$value), $bitLength, '0', STR_PAD_LEFT);
+    }
+
+    /** Pure Identity / Tag URI 的字段分段（已做 URI 转义），子类可覆盖 */
+    protected function getUriSegments(): array
+    {
+        return [$this->companyPrefix, $this->itemReference, self::encodeSerialForUri($this->serial)];
+    }
+
+    protected function buildUris(): void
+    {
+        $segments = $this->getUriSegments();
+        $identity = implode('.', $segments);
+        $this->epcURI = sprintf(
+            '%s:%s:%s',
+            $this->uriPrefix,
+            strtolower($this->scheme),
+            $identity
+        );
+        $this->epcTagURI = sprintf(
+            '%s:%s-%d:%d.%s',
+            $this->tagPrefix,
+            strtolower($this->scheme),
+            $this->tagSize,
+            $this->filterValue,
+            $identity
+        );
+        // GS1 TDS Raw URI: urn:epc:raw:<bitcount>.x<hex>，bitcount 为 16 位对齐后的实际位数
+        $bitCount = strlen($this->epcBinary);
+        $hexLength = (int)ceil($bitCount / 4);
+        $this->epcRawURI = sprintf(
+            '%s:%d.x%s',
+            $this->rawPrefix,
+            $bitCount,
+            str_pad($this->epcHexaDecimal, $hexLength, '0', STR_PAD_LEFT)
+        );
+    }
+
+    protected static function encodeSerialForUri(string $serial): string
+    {
+        $uri = '';
+        $len = strlen($serial);
+        for ($i = 0; $i < $len; $i++) {
+            $uri .= preg_match('/^[0-9A-Za-z_.~-]$/', $serial[$i])
+                ? $serial[$i]
+                : strtoupper(rawurlencode($serial[$i]));
+        }
+        return $uri;
+    }
+
+    protected static function alignedBitLength(int $tagSize): int
+    {
+        return (int)(ceil($tagSize / self::BIT_ALIGNMENT) * self::BIT_ALIGNMENT);
+    }
+
+    /**
+     * GS1 7.9.1 标准 Mod-10 校验位：自最左位起权重 3,1,3,1... 交替，
+     * 求和后取“大于等于和的最小 10 的倍数”与和之差。
+     * 适用于所有含校验位的定长数字数据结构（GTIN、GDTI、GLN、GRAI、SSCC 等）。
+     */
+    protected static function calculateCheckDigit(string $number): string
+    {
+        $digits = preg_replace('/\D/', '', $number);
+        $sum = 0;
+        $len = strlen($digits);
+        for ($i = 0; $i < $len; $i++) {
+            $sum += ($i % 2 === 0) ? (int)$digits[$i] * 3 : (int)$digits[$i];
+        }
+        return (string)((10 - ($sum % 10)) % 10);
+    }
+
+    protected static function isDecimalWithinBits(string $digits, int $bits): bool
+    {
+        static $maxCache = [];
+        $digits = ltrim($digits, '0');
+        if ($digits === '') {
+            return true;
+        }
+        if (!isset($maxCache[$bits])) {
+            $max = '0';
+            for ($i = 0; $i < $bits; $i++) {
+                $carry = 1;
+                $next = '';
+                for ($j = strlen($max) - 1; $j >= 0; $j--) {
+                    $v = (int)$max[$j] * 2 + $carry;
+                    $next = ($v % 10) . $next;
+                    $carry = intdiv($v, 10);
+                }
+                $max = ($carry > 0 ? $carry : '') . $next;
+            }
+            $maxCache[$bits] = $max;
+        }
+        $max = $maxCache[$bits];
+        return strlen($digits) < strlen($max)
+            || (strlen($digits) === strlen($max) && strcmp($digits, $max) <= 0);
+    }
 
     // ==================== 工具方法 ====================
 
     /**
      * 获取校验位（不同方案有不同的实现）
-     * 
+     *
      * @param string $number 需要计算校验位的数字字符串
      * @return string 校验位字符
      * @abstract
